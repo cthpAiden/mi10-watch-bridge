@@ -717,7 +717,7 @@ final class MapStore: ObservableObject {
         var note = ""
         if list.count > MapStore.offlineMaxTiles {
             list = Array(list.prefix(MapStore.offlineMaxTiles))
-            note = "Vùng quá lớn: chỉ tải \(MapStore.offlineMaxTiles) ô đầu. "
+            note = "Area too large: only the first \(MapStore.offlineMaxTiles) tiles. "
         }
         queue = list
         downloadTotal = list.count
@@ -760,7 +760,7 @@ final class MapStore: ObservableObject {
         if queueHead >= queue.count && inFlight.isEmpty {
             let failed = downloadFailed
             stopDownload()
-            downloadNote += failed > 0 ? "Xong, \(failed) ô không tải được." : "Xong."
+            downloadNote += failed > 0 ? "Done, \(failed) tiles failed." : "Done."
         }
     }
 
@@ -781,7 +781,7 @@ final class MapStore: ObservableObject {
             try data.write(to: keepFolder.appendingPathComponent(key.fileName), options: .atomic)
         } catch {
             stopDownload()
-            downloadNote = "Không lưu được: watch hết chỗ trống?"
+            downloadNote = "Could not save: is the watch out of space?"
             return
         }
         if onDisk.remove(key) != nil {

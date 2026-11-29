@@ -82,12 +82,12 @@ object Geo {
         if (m < 1000) {
             "${max(10, (m / 10).roundToInt() * 10)} m"
         } else {
-            String.format(Locale.US, "%.1f km", m / 1000).replace('.', ',')
+            String.format(Locale.US, "%.1f km", m / 1000)
         }
 
     fun duration(seconds: Double): String {
         val minutes = max(1, (seconds / 60).roundToInt())
-        return if (minutes < 60) "$minutes phút" else "${minutes / 60} giờ ${minutes % 60} phút"
+        return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
     }
 }
 
@@ -110,7 +110,7 @@ object Router {
                     .put(JSONObject().put("lat", to.lat).put("lon", to.lon))
             )
             .put("costing", "motor_scooter")
-            .put("directions_options", JSONObject().put("language", "vi-VN").put("units", "kilometers"))
+            .put("directions_options", JSONObject().put("language", "en-US").put("units", "kilometers"))
             .toString()
             .toByteArray(Charsets.UTF_8)
 
@@ -135,14 +135,14 @@ object Router {
                 } catch (_: Throwable) {
                     ""
                 }
-                throw IOException(if (message.isNotEmpty()) message else "máy chủ chỉ đường trả mã $code")
+                throw IOException(if (message.isNotEmpty()) message else "routing server answered $code")
             }
             val json = JSONObject(conn.inputStream.use { String(it.readBytes(), Charsets.UTF_8) })
             val trip = json.getJSONObject("trip")
             val leg = trip.getJSONArray("legs").getJSONObject(0)
             val encoded = leg.getString("shape")
             val points = decode(encoded)
-            if (points.size < 2) throw IOException("tuyến đường rỗng")
+            if (points.size < 2) throw IOException("empty route")
             val list = leg.getJSONArray("maneuvers")
             val maneuvers = ArrayList<Maneuver>()
             for (i in 0 until list.length()) {
@@ -161,7 +161,7 @@ object Router {
         }
     }
 
-    /** "Rẽ phải vào Lê Lợi/Đường Lê Lợi." becomes "Rẽ phải vào Lê Lợi". */
+    /** "Turn right onto Le Loi/Duong Le Loi." becomes "Turn right onto Le Loi". */
     private fun clean(instruction: String): String =
         instruction.substringBefore('/').trim().trimEnd('.')
 

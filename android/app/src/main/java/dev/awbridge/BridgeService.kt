@@ -10,6 +10,7 @@ import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattServer
@@ -43,6 +44,7 @@ import android.os.ParcelUuid
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
@@ -62,6 +64,9 @@ class BridgeService : Service() {
         private const val NOTIF_ID = 1
         private const val NAV_MIN_INTERVAL_MS = 700L
 
+        /** A link that survives this long without a packet no longer drops on a short gap. */
+        private const val STEADY_TIMEOUT_MS = 2000
+
         fun start(ctx: Context) {
             ctx.startForegroundService(Intent(ctx, BridgeService::class.java))
         }
@@ -80,9 +85,33 @@ class BridgeService : Service() {
     private var watch: BluetoothDevice? = null
     private var mtu = 23
 
+    /**
+     * Packet size agreed on each Bluetooth LE link of the phone, by address.
+     * The server hears about every link (earbuds, fitness bands), so the size
+     * that counts is looked up for the watch and never taken from another device.
+     */
+    private val mtus = HashMap<String, Int>()
+
+    /** The watch last reported as disconnected, and the packet size its link had. */
+    private var writtenOffAddress: String? = null
+    private var writtenOffMtu = 23
+
     /** Address of the central whose link this app has claimed with [claimLink]. */
     private var heldAddress: String? = null
     private var connectedAt = 0L
+
+    /** A client handle on the watch's link, used only to ask for steadier link timing. */
+    private var linkGatt: BluetoothGatt? = null
+
+    /** How long the link survives without a packet, once Android has reported it. 0 = not reported. */
+    private var linkTimeoutMs = 0
+    private var linkIntervalMs = 0
+
+    /** Parts of a long write from the watch, by address, until it says "execute". */
+    private val prepared = HashMap<String, ByteArrayOutputStream>()
+
+    /** Who the bytes now in [parser] came from. */
+    private var rxDevice: BluetoothDevice? = null
 
     // Outgoing data. Small, time critical frames (turns, position, notifications)
     // go first; map tiles wait in their own queue so they never delay a turn.
@@ -154,9 +183,9 @@ class BridgeService : Service() {
 
     val routeSummary: String
         get() = when {
-            destination == null -> "chưa đặt"
-            progress == null -> "đang tìm đường tới $destinationLabel"
-            else -> "tới $destinationLabel"
+            destination == null -> "not set"
+            progress == null -> "finding a route to $destinationLabel"
+            else -> destinationLabel
         }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -209,7 +238,7 @@ class BridgeService : Service() {
         stopRing()
         main.removeCallbacksAndMessages(null)
         instance = null
-        Logx.log("Cầu nối đã tắt")
+        Logx.log("Bridge stopped")
         super.onDestroy()
     }
 
@@ -224,18 +253,18 @@ class BridgeService : Service() {
     private fun startBle() {
         if (server != null) return
         if (!hasBtPermission()) {
-            Logx.log("Thiếu quyền Bluetooth. Bấm nút 1 rồi bật lại cầu nối.")
+            Logx.log("Bluetooth permission missing. Press button 1, then start the bridge again.")
             return
         }
         val manager = getSystemService(BluetoothManager::class.java)
         val adapter = manager?.adapter
         if (manager == null || adapter == null || !adapter.isEnabled) {
-            Logx.log("Bluetooth đang tắt. Bật Bluetooth để tiếp tục.")
+            Logx.log("Bluetooth is off. Turn it on to continue.")
             return
         }
         val srv = manager.openGattServer(this, gattCallback)
         if (srv == null) {
-            Logx.log("Không mở được GATT server")
+            Logx.log("Could not open the GATT server")
             return
         }
         val encrypted = Prefs.encrypt(this)
@@ -264,11 +293,11 @@ class BridgeService : Service() {
         srv.addService(service)
         server = srv
         txChar = tx
-        if (encrypted) Logx.log("Kết nối có mã hóa: watch sẽ hỏi ghép đôi ở lần nối đầu")
+        if (encrypted) Logx.log("Encrypted link: the watch asks to pair the first time it connects")
 
         val adv = adapter.bluetoothLeAdvertiser
         if (adv == null) {
-            Logx.log("Máy không hỗ trợ BLE advertising")
+            Logx.log("This phone does not support BLE advertising")
             return
         }
         val settings = AdvertiseSettings.Builder()
@@ -299,6 +328,11 @@ class BridgeService : Service() {
         txChar = null
         heldAddress = null
         watch = null
+        closeLinkGatt()
+        linkTimeoutMs = 0
+        mtus.clear()
+        synchronized(prepared) { prepared.clear() }
+        rxDevice = null
         clearQueues()
         parser.reset()
     }
@@ -312,11 +346,11 @@ class BridgeService : Service() {
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            Logx.log("Đang phát BLE, chờ watch kết nối")
+            Logx.log("Advertising, waiting for the watch")
         }
 
         override fun onStartFailure(errorCode: Int) {
-            Logx.log("Phát BLE lỗi, mã $errorCode")
+            Logx.log("Advertising failed, code $errorCode")
         }
     }
 
@@ -336,23 +370,55 @@ class BridgeService : Service() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             main.post {
                 if (newState != BluetoothProfile.STATE_DISCONNECTED) return@post
+                mtus.remove(device.address)
+                synchronized(prepared) { prepared.remove(device.address) }
                 if (device.address == heldAddress) releaseLink(device)
                 if (device.address == watch?.address) {
+                    // Kept in case this report was a stray one and the watch turns out to be still there.
+                    writtenOffAddress = device.address
+                    writtenOffMtu = mtu
                     watch = null
+                    closeLinkGatt()
                     clearQueues()
                     parser.reset()
                     mtu = 23
                     mapWanted = false
                     refreshLocation()
                     val seconds = (SystemClock.elapsedRealtime() - connectedAt) / 1000
-                    Logx.log("Watch ngắt kết nối sau ${seconds}s (${disconnectReason(status)})")
+                    val timing = if (linkTimeoutMs > 0) "link timeout was $linkTimeoutMs ms" else "no longer link timeout was reported"
+                    Logx.log("Watch disconnected after ${seconds}s (${disconnectReason(status)}; $timing)")
+                    linkTimeoutMs = 0
                     updateNotification()
                 }
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            main.post { this@BridgeService.mtu = mtu }
+            main.post {
+                // Every Bluetooth LE link of the phone reports here. Using the
+                // size of another device's link would cut the watch's packets short.
+                if (mtus.size > 32) mtus.clear()
+                mtus[device.address] = mtu
+                if (device.address == watch?.address) this@BridgeService.mtu = mtu
+            }
+        }
+
+        /** Not in the public SDK, but Android calls it whenever a link's timing changes. */
+        @Suppress("unused")
+        fun onConnectionUpdated(device: BluetoothDevice, interval: Int, latency: Int, timeout: Int, status: Int) {
+            main.post {
+                if (device.address == watch?.address) noteLinkTiming(interval, timeout, status)
+            }
+        }
+
+        /** Nothing here is readable, but a read left unanswered makes the watch close the link 30 s later. */
+        override fun onCharacteristicReadRequest(
+            device: BluetoothDevice,
+            requestId: Int,
+            offset: Int,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            server?.sendResponse(device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
         }
 
         override fun onDescriptorReadRequest(
@@ -385,15 +451,12 @@ class BridgeService : Service() {
             val enable = value != null && value.isNotEmpty() && value[0].toInt() != 0
             main.post {
                 if (enable) {
-                    watch = device
-                    connectedAt = SystemClock.elapsedRealtime()
-                    claimLink(device)
-                    clearQueues()
                     parser.reset()
-                    Logx.log("Watch đã kết nối (MTU $mtu)")
-                    replayState()
+                    rxDevice = null
+                    adopt(device, "Watch connected", resync = false)
                 } else if (device.address == watch?.address) {
                     watch = null
+                    closeLinkGatt()
                 }
                 updateNotification()
             }
@@ -408,11 +471,38 @@ class BridgeService : Service() {
             offset: Int,
             value: ByteArray?
         ) {
+            if (preparedWrite) {
+                // One part of a write too long for a single packet. It is kept
+                // until the watch says "execute", and each part has to be echoed
+                // back or the watch calls the write failed.
+                if (characteristic.uuid == Protocol.RX && value != null) {
+                    synchronized(prepared) {
+                        val parts = prepared.getOrPut(device.address) { ByteArrayOutputStream() }
+                        if (parts.size() + value.size <= 70_000) parts.write(value)
+                    }
+                }
+                if (responseNeeded) {
+                    server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+                }
+                return
+            }
             if (responseNeeded) {
                 server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             }
             if (characteristic.uuid == Protocol.RX && value != null) {
-                main.post { parser.feed(value) }
+                main.post { receive(device, value) }
+            }
+        }
+
+        /**
+         * The last step of a long write. Left unanswered, the watch waits 30
+         * seconds and then closes the whole link.
+         */
+        override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
+            val whole = synchronized(prepared) { prepared.remove(device.address) }?.toByteArray()
+            server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+            if (execute && whole != null && whole.isNotEmpty()) {
+                main.post { receive(device, whole) }
             }
         }
 
@@ -426,6 +516,111 @@ class BridgeService : Service() {
     }
 
     // ------------------------------------------------------------- link holding
+
+    /** The watch app on [device] is listening: everything goes to it from now on. */
+    private fun adopt(device: BluetoothDevice, what: String, resync: Boolean) {
+        watch = device
+        // A link taken back never dropped, so its packet size is the one it had.
+        mtu = mtus[device.address]
+            ?: (if (resync && device.address == writtenOffAddress) writtenOffMtu else 23)
+        connectedAt = SystemClock.elapsedRealtime()
+        claimLink(device)
+        tuneLink(device)
+        clearQueues()
+        Logx.log("$what (MTU $mtu)")
+        // Tells the watch that this build answers pings; 1 asks it to say again what it wants.
+        send(Protocol.T_ALIVE, if (resync) byteArrayOf(1) else ByteArray(0))
+        replayState()
+    }
+
+    /** Bytes written by the watch. Main thread. */
+    private fun receive(device: BluetoothDevice, bytes: ByteArray) {
+        if (device.address != rxDevice?.address) parser.reset()
+        rxDevice = device
+        parser.feed(bytes)
+    }
+
+    /**
+     * Opens a client handle on the link the watch made, which is the only way
+     * an Android app can ask for different link timing. Nothing is read or
+     * written through it.
+     */
+    private fun tuneLink(device: BluetoothDevice) {
+        if (linkGatt?.device?.address == device.address) return
+        closeLinkGatt()
+        linkTimeoutMs = 0
+        try {
+            linkGatt = device.connectGatt(this, false, linkCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (t: Throwable) {
+            Logx.log("Could not open the link for tuning: ${t.message}")
+        }
+    }
+
+    private fun closeLinkGatt() {
+        val gatt = linkGatt ?: return
+        linkGatt = null
+        try {
+            gatt.close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private val linkCallback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            main.post {
+                if (gatt !== linkGatt) return@post
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    // Not at once: a request in the first moments of a link is the one a watch tends to refuse.
+                    main.postDelayed({ askForSteadyLink(gatt, 1) }, 1500)
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    closeLinkGatt()
+                }
+            }
+        }
+
+        /** Not in the public SDK, but Android calls it whenever the link's timing changes. */
+        @Suppress("unused")
+        fun onConnectionUpdated(gatt: BluetoothGatt, interval: Int, latency: Int, timeout: Int, status: Int) {
+            main.post {
+                if (gatt === linkGatt) noteLinkTiming(interval, timeout, status)
+            }
+        }
+    }
+
+    /**
+     * The watch opens the link with its own timing, which gives up after well
+     * under a second without a packet: a hand over the phone, a body between
+     * the two, or a radio busy with Wi-Fi is enough to drop a link that is in
+     * easy range. Only this side can ask for more, so it asks for the timing
+     * Android calls "balanced": a packet every 30 to 50 ms and 5 seconds of
+     * patience. Asked up to three times, because a refusal is silent.
+     */
+    private fun askForSteadyLink(gatt: BluetoothGatt, attempt: Int) {
+        if (gatt !== linkGatt || linkTimeoutMs >= STEADY_TIMEOUT_MS) return
+        val asked = try {
+            gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+        } catch (_: Throwable) {
+            false
+        }
+        if (attempt == 1) {
+            Logx.log(if (asked) "Asked the watch for a link that survives short gaps" else "Could not ask for a steadier link")
+        }
+        if (attempt < 3) main.postDelayed({ askForSteadyLink(gatt, attempt + 1) }, 8000)
+    }
+
+    /** What the link runs on now. [interval] is in 1.25 ms steps, [timeout] in 10 ms steps. */
+    private fun noteLinkTiming(interval: Int, timeout: Int, status: Int) {
+        if (status != 0) {
+            Logx.log("Link timing change failed (status $status)")
+            return
+        }
+        val timeoutMs = timeout * 10
+        val intervalMs = (interval * 1.25).roundToInt()
+        if (timeoutMs == linkTimeoutMs && intervalMs == linkIntervalMs) return
+        linkTimeoutMs = timeoutMs
+        linkIntervalMs = intervalMs
+        Logx.log("Link timing: a packet every $intervalMs ms, survives $timeoutMs ms of silence")
+    }
 
     /**
      * Registers this app as a user of the watch's link. A connection opened by
@@ -447,7 +642,7 @@ class BridgeService : Service() {
         try {
             server?.connect(device, false)
         } catch (t: Throwable) {
-            Logx.log("Không giữ được kết nối: ${t.message}")
+            Logx.log("Could not hold the link: ${t.message}")
         }
     }
 
@@ -461,13 +656,17 @@ class BridgeService : Service() {
 
     /** HCI disconnect reasons, worded for the in-app log. */
     private fun disconnectReason(status: Int): String = when (status) {
-        0 -> "bình thường"
-        8 -> "mất sóng, mã 8"
-        19 -> "watch chủ động ngắt, mã 19"
-        22 -> "điện thoại ngắt, mã 22"
-        34 -> "hết giờ phản hồi, mã 34"
-        62 -> "không thiết lập được, mã 62"
-        else -> "mã $status"
+        0 -> "normal"
+        5 -> "pairing refused, code 5"
+        6 -> "pairing key missing, code 6"
+        8 -> "no packet from the watch until the link timed out, code 8"
+        19 -> "closed by the watch, code 19"
+        22 -> "closed by the phone, code 22"
+        34 -> "watch did not answer a link request, code 34"
+        61 -> "encryption check failed, code 61"
+        62 -> "link never got going, code 62"
+        133 -> "Android Bluetooth error, code 133"
+        else -> "code $status"
     }
 
     // ------------------------------------------------------------------ sending
@@ -489,7 +688,7 @@ class BridgeService : Service() {
                 if (replaceQueued) urgent.removeAll { it[1] == type.toByte() }
                 if (urgent.size > 120) {
                     urgent.clear()
-                    Logx.log("Hàng đợi gửi đầy, đã xóa")
+                    Logx.log("Send queue full, cleared")
                 }
                 urgent.addLast(frame)
             }
@@ -540,7 +739,7 @@ class BridgeService : Service() {
             if (sendFailures > 20) {
                 sendFailures = 0
                 clearQueues()
-                Logx.log("Gửi BLE thất bại nhiều lần, bỏ hàng đợi")
+                Logx.log("Sending failed many times, queue dropped")
             } else {
                 chunks.addFirst(chunk)
                 main.postDelayed({ pump() }, 150)
@@ -608,16 +807,16 @@ class BridgeService : Service() {
                 mapsGuiding = true
                 elsewhereCount = 0
                 if (destination == null) {
-                    Logx.log("Muốn xem trước 3 chỗ quẹo: trong Google Maps bấm Chia sẻ > AW Bridge")
+                    Logx.log("To see the next 3 turns: in Google Maps tap Share > AW Bridge")
                 } else {
-                    Logx.log("Google Maps cũng đang dẫn đường: watch hiện 3 chỗ quẹo theo tuyến của AW Bridge")
+                    Logx.log("Google Maps is navigating too: the watch lists 3 turns from the AW Bridge route")
                 }
             }
             if (!ownGuiding) {
                 updateNav(navJson, icon)
             } else if (leadsElsewhere(summary)) {
                 // A destination left over from an earlier trip must not hide where Google is going now.
-                cancelRoute("Google Maps đang dẫn tới nơi khác: đã bỏ điểm đến cũ trong AW Bridge")
+                cancelRoute("Google Maps is heading somewhere else: old AW Bridge destination dropped")
             }
         }
     }
@@ -649,7 +848,7 @@ class BridgeService : Service() {
         return elsewhereCount >= 4
     }
 
-    /** The distance in "12 phút · 3,4 km · 14:05", in metres, or null when there is none. */
+    /** The distance in "12 min · 3.4 km · 14:05", in metres, or null when there is none. */
     private fun parseMetres(text: String): Double? {
         val match = distanceInText.find(text) ?: return null
         val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
@@ -665,7 +864,7 @@ class BridgeService : Service() {
             if (!off.contentEquals(lastNav)) {
                 lastNav = off
                 send(Protocol.T_NAV, off)
-                Logx.log("Kết thúc chỉ đường")
+                Logx.log("Navigation ended")
             }
         }
     }
@@ -697,7 +896,7 @@ class BridgeService : Service() {
     private fun startLocation() {
         if (locating) return
         if (!hasLocationPermission()) {
-            Logx.log("Thiếu quyền vị trí. Bấm nút 1 để cấp, rồi bật lại cầu nối.")
+            Logx.log("Location permission missing. Press button 1 to grant it, then start the bridge again.")
             return
         }
         val manager = getSystemService(LocationManager::class.java) ?: return
@@ -714,12 +913,12 @@ class BridgeService : Service() {
                     if (ageMs in 0..60_000) onLocation(it)
                 }
             } catch (t: Throwable) {
-                Logx.log("Không bật được định vị $provider: ${t.message}")
+                Logx.log("Could not start $provider location: ${t.message}")
             }
         }
         locating = started
         if (started) {
-            Logx.log("Bắt đầu gửi vị trí lên watch")
+            Logx.log("Sending the position to the watch")
             main.removeCallbacks(fixHeartbeat)
             main.postDelayed(fixHeartbeat, 5000)
         }
@@ -733,7 +932,7 @@ class BridgeService : Service() {
             getSystemService(LocationManager::class.java)?.removeUpdates(locationListener)
         } catch (_: Throwable) {
         }
-        Logx.log("Dừng gửi vị trí")
+        Logx.log("Stopped sending the position")
     }
 
     private fun onLocation(loc: Location) {
@@ -790,16 +989,16 @@ class BridgeService : Service() {
         offRouteFixes = 0
         warnedManeuver = null
         Prefs.saveRoute(this, point.lat, point.lon, label)
-        Logx.log("Điểm đến: $label")
+        Logx.log("Destination: $label")
         refreshLocation()
         requestRoute()
         updateNotification()
     }
 
     /** Stops following the route. Main thread. */
-    fun cancelRoute(reason: String = "Đã hủy chỉ đường") {
+    fun cancelRoute(reason: String = "Route cancelled") {
         if (destination == null) {
-            Logx.log("Không có điểm đến nào đang đặt trong AW Bridge")
+            Logx.log("No destination is set in AW Bridge")
             return
         }
         destination = null
@@ -819,7 +1018,7 @@ class BridgeService : Service() {
         val to = destination ?: return
         val from = lastFix
         if (from == null) {
-            Logx.log("Đang chờ GPS để tìm đường")
+            Logx.log("Waiting for GPS to plan the route")
             return
         }
         if (routeRequestRunning) return
@@ -832,7 +1031,7 @@ class BridgeService : Service() {
                 main.post {
                     routeRequestRunning = false
                     val cause = Net.problem(this) ?: t.message
-                    Logx.log("Không tìm được đường: $cause. ${Net.advice(this)}")
+                    Logx.log("No route found: $cause. ${Net.advice(this)}")
                 }
                 return@Thread
             }
@@ -843,7 +1042,7 @@ class BridgeService : Service() {
                 progress = RouteProgress(result)
                 offRouteFixes = 0
                 warnedManeuver = null
-                Logx.log("Đã có đường: ${Geo.metres(result.length)}, ${Geo.duration(result.seconds)}")
+                Logx.log("Route ready: ${Geo.metres(result.length)}, ${Geo.duration(result.seconds)}")
                 sendRoute()
                 lastFix?.let { followRoute(it, 0.0) }
             }
@@ -861,7 +1060,7 @@ class BridgeService : Service() {
         }
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > 60_000) {
-            Logx.log("Tuyến đường quá dài để vẽ trên watch, chỉ gửi chỉ dẫn rẽ")
+            Logx.log("Route too long to draw on the watch, sending turns only")
             return
         }
         send(Protocol.T_ROUTE, bytes, replaceQueued = true)
@@ -877,14 +1076,14 @@ class BridgeService : Service() {
         }
         val state = tracker.update(fix)
         if (state.remaining < 30 && state.offRoute < 60) {
-            cancelRoute("Đã tới nơi: $destinationLabel")
+            cancelRoute("Arrived: $destinationLabel")
             return
         }
         // Off the line for a few fixes in a row: plan again from here.
         if (state.offRoute > 50 + accuracy) {
             offRouteFixes++
             if (offRouteFixes >= 4 && SystemClock.elapsedRealtime() - lastRouteAt > 15_000) {
-                Logx.log("Lệch tuyến ${state.offRoute.roundToInt()} m, tìm đường lại")
+                Logx.log("Off route by ${state.offRoute.roundToInt()} m, planning again")
                 offRouteFixes = 0
                 requestRoute()
             }
@@ -914,7 +1113,7 @@ class BridgeService : Service() {
         val json = JSONObject()
             .put("a", true)
             .put("d", Geo.metres(state.toTurn))
-            .put("i", next?.instruction ?: "Tới $destinationLabel")
+            .put("i", next?.instruction ?: "To $destinationLabel")
             .put("e", "${Geo.duration(secondsLeft)} · ${Geo.metres(state.remaining)}")
             .put("v", tapCounter)
             .put("n", later)
@@ -931,12 +1130,12 @@ class BridgeService : Service() {
             JSONObject()
         }
         when (type) {
-            Protocol.T_HELLO -> Logx.log("Watch chào: $text")
+            Protocol.T_HELLO -> Logx.log("Watch says hello: $text")
             Protocol.T_ACTION -> when (json.optString("a")) {
                 "ring" -> ring()
                 "stopring" -> stopRing()
                 "stoproute" -> cancelRoute()
-                else -> Logx.log("Lệnh lạ từ watch: $text")
+                else -> Logx.log("Unknown command from the watch: $text")
             }
             Protocol.T_MAP -> {
                 mapWanted = json.optBoolean("on")
@@ -946,7 +1145,20 @@ class BridgeService : Service() {
                 json.optInt("z", -1), json.optInt("x", -1), json.optInt("y", -1), json.optInt("hd", 0) == 1
             )
             Protocol.T_NOTIF_DISMISS -> NotifListener.instance?.dismiss(json.optString("id"))
-            else -> Logx.log("Gói lạ từ watch: loại $type, ${payload.size} byte")
+            Protocol.T_PING -> {
+                val from = rxDevice
+                if (from != null && from.address != watch?.address) {
+                    // The watch app is still using a link this side had written
+                    // off (a stray disconnect report): take it back, or it would
+                    // look connected on the watch and carry nothing.
+                    adopt(from, "Watch link taken back", resync = true)
+                    updateNotification()
+                } else {
+                    // The answer comes from this app, not from the radio: proof for the watch that it is alive.
+                    send(Protocol.T_ALIVE, ByteArray(0))
+                }
+            }
+            else -> Logx.log("Unknown frame from the watch: type $type, ${payload.size} bytes")
         }
     }
 
@@ -984,7 +1196,7 @@ class BridgeService : Service() {
         r.play()
         ringtone = r
         main.postDelayed(stopRingRunnable, 20_000)
-        Logx.log("Watch yêu cầu đổ chuông tìm máy")
+        Logx.log("Watch asked the phone to ring")
     }
 
     private fun stopRing() {
@@ -1001,7 +1213,7 @@ class BridgeService : Service() {
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Cầu nối Apple Watch", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, "Apple Watch bridge", NotificationManager.IMPORTANCE_LOW)
         )
     }
 
@@ -1009,11 +1221,11 @@ class BridgeService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val state = if (watch != null) "Đã kết nối Apple Watch" else "Đang chờ Apple Watch"
+        val state = if (watch != null) "Apple Watch connected" else "Waiting for Apple Watch"
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("AW Bridge")
-            .setContentText(if (destination != null) "$state · chỉ đường $routeSummary" else state)
+            .setContentText(if (destination != null) "$state · destination: $routeSummary" else state)
             .setContentIntent(open)
             .setOngoing(true)
             .build()

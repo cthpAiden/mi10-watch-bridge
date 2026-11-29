@@ -37,11 +37,11 @@ object Net {
         }
         // Android reports "no network" to an app whose traffic it is blocking.
         if (info?.detailedState == NetworkInfo.DetailedState.BLOCKED) {
-            return "Android đang chặn mạng của AW Bridge khi chạy nền"
+            return "Android is blocking AW Bridge's network in the background"
         }
         if (manager.activeNetwork == null || info?.isConnected != true) {
-            return if (unrestricted(ctx)) "điện thoại đang không có mạng"
-            else "app không có mạng (điện thoại mất mạng, hoặc mạng bị chặn khi chạy nền)"
+            return if (unrestricted(ctx)) "the phone has no network"
+            else "the app has no network (the phone is offline, or the network is blocked in the background)"
         }
         return null
     }
@@ -50,13 +50,13 @@ object Net {
     fun advice(ctx: Context): String {
         val power = ctx.getSystemService(PowerManager::class.java)
         val hints = ArrayList<String>()
-        if (!unrestricted(ctx)) hints.add("bấm nút 4 và nút 5")
-        if (power?.isPowerSaveMode == true) hints.add("tắt Tiết kiệm pin của máy")
+        if (!unrestricted(ctx)) hints.add("press buttons 4 and 5")
+        if (power?.isPowerSaveMode == true) hints.add("turn off the phone's Battery saver")
         val manager = ctx.getSystemService(ConnectivityManager::class.java)
         if (manager?.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED) {
-            hints.add("tắt Tiết kiệm dữ liệu hoặc cho AW Bridge dùng dữ liệu nền")
+            hints.add("turn off Data saver or allow AW Bridge background data")
         }
-        return if (hints.isEmpty()) "Kiểm tra Wi-Fi hoặc 4G." else "Cách sửa: ${hints.joinToString(", ")}."
+        return if (hints.isEmpty()) "Check Wi-Fi or mobile data." else "To fix: ${hints.joinToString(", ")}."
     }
 }
 
@@ -148,7 +148,7 @@ object Tiles {
             sharpDownUntil = SystemClock.elapsedRealtime() + 30_000L
             if (!sharpDownLogged) {
                 sharpDownLogged = true
-                Logx.log("Máy chủ bản đồ nét chưa trả lời (${e.message}): tạm dùng bản đồ thường")
+                Logx.log("The sharp map server did not answer (${e.message}): using the ordinary map for now")
             }
             null
         }
@@ -181,7 +181,7 @@ object Tiles {
                 // The server's own PNG is exact and small: send it as it is when it fits a frame.
                 if (raw.size <= MAX_BYTES) return Result(raw, true)
                 val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-                    ?: throw IOException("ô bản đồ không đọc được")
+                    ?: throw IOException("map tile unreadable")
                 val out = jpeg(bitmap, SHARP_QUALITY)
                 bitmap.recycle()
                 return out?.let { Result(it, true) }
@@ -189,7 +189,7 @@ object Tiles {
                 failure = e
             }
         }
-        throw failure ?: IOException("không rõ lỗi")
+        throw failure ?: IOException("unknown error")
     }
 
     /** The 512 pixel tile, from the cache or the network. Four watch tiles are cut from each. */
@@ -220,11 +220,11 @@ object Tiles {
             val response = DirectHttp.get(
                 SHARP_HOST, path, USER_AGENT, HttpsURLConnection.getDefaultHostnameVerifier()
             )
-            if (response.code != 200) throw IOException("máy chủ trả mã ${response.code}")
+            if (response.code != 200) throw IOException("server answered ${response.code}")
             response.body
         }
         val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-            ?: throw IOException("ô bản đồ nét không đọc được")
+            ?: throw IOException("sharp map tile unreadable")
         file.parentFile?.mkdirs()
         file.writeBytes(raw)
         return bitmap
@@ -252,8 +252,8 @@ object Tiles {
         lastFailureLogAt = now
         val count = unreportedFailures
         unreportedFailures = 0
-        val cause = Net.problem(ctx) ?: "máy chủ bản đồ không trả lời (${error.javaClass.simpleName}: ${error.message})"
-        Logx.log("Không tải được bản đồ ($count ô): $cause. ${Net.advice(ctx)}")
+        val cause = Net.problem(ctx) ?: "the map server does not answer (${error.javaClass.simpleName}: ${error.message})"
+        Logx.log("Map download failed ($count tiles): $cause. ${Net.advice(ctx)}")
     }
 
     private fun load(ctx: Context, z: Int, x: Int, y: Int): ByteArray? {
@@ -269,13 +269,13 @@ object Tiles {
                 failure = e
             }
         }
-        throw failure ?: IOException("không rõ lỗi")
+        throw failure ?: IOException("unknown error")
     }
 
     private fun download(z: Int, x: Int, y: Int, file: File): ByteArray? {
         val raw = fetchRaw(z, x, y)
         val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-            ?: throw IOException("ô bản đồ không đọc được")
+            ?: throw IOException("map tile unreadable")
         val out = jpeg(bitmap, 65)
         bitmap.recycle()
         if (out == null) return null
@@ -301,12 +301,12 @@ object Tiles {
         }
         try {
             val response = DirectHttp.get(HOST, path, USER_AGENT, HttpsURLConnection.getDefaultHostnameVerifier())
-            if (response.code != 200) throw IOException("máy chủ trả mã ${response.code}")
+            if (response.code != 200) throw IOException("server answered ${response.code}")
             // It works: skip the lookup that is known to fail for a while.
             directUntil = SystemClock.elapsedRealtime() + 10 * 60_000L
             if (!bypassLogged) {
                 bypassLogged = true
-                Logx.log("DNS của mạng này chặn openstreetmap.org: app tự tìm địa chỉ máy chủ bản đồ")
+                Logx.log("This network's DNS blocks openstreetmap.org: the app looks up the map server by itself")
             }
             return response.body
         } catch (e: IOException) {
@@ -326,7 +326,7 @@ object Tiles {
         conn.setRequestProperty("User-Agent", USER_AGENT)
         try {
             val code = conn.responseCode
-            if (code != 200) throw IOException("máy chủ trả mã $code")
+            if (code != 200) throw IOException("server answered $code")
             return conn.inputStream.use { it.readBytes() }
         } finally {
             conn.disconnect()

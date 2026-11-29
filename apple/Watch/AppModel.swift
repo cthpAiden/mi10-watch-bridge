@@ -106,7 +106,13 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         }
         session.onWillExpire = { [weak self] in
             WKInterfaceDevice.current().play(.retry)
-            self?.alert(id: "session", title: "AW Bridge", body: "Sắp hết phiên chạy nền. Chạm để mở app và bật lại.")
+            self?.alert(id: "session", title: "AW Bridge",
+                        body: "Background time is almost up. Tap to open the app and renew it.")
+        }
+        session.onExpired = { [weak self] in
+            // With the app on screen the next hour starts at once, with no gap
+            // in which watchOS could suspend the app and drop the link.
+            self?.holdLinkIfWanted()
         }
         gps.onFix = { [weak self] fix in
             self?.map.update(watchFix: fix)
@@ -322,6 +328,13 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
                 }
                 map.setRoute(encoded: (json["p"] as? String) ?? "", destination: destination)
             }
+        case Proto.alive:
+            if payload.first == 1 {
+                // The phone had written this link off and took it back: it no
+                // longer knows whether the map wants positions.
+                mapStateSent = nil
+                sendMapState()
+            }
         default:
             break
         }
@@ -430,7 +443,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
             self.missed = 0
             guard count > 0 else { return }
             WKInterfaceDevice.current().play(.notification)
-            self.alert(id: "missed", title: "AW Bridge", body: "\(count) thông báo mới khi mất kết nối")
+            self.alert(id: "missed", title: "AW Bridge", body: "\(count) new notifications while the phone was not connected")
         }
         missedTimer = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
@@ -469,11 +482,11 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                let text = "Thông báo thử: nếu thấy dòng này bật lên là ổn."
+                let text = "Test notification: if this line pops up, all is well."
                 self.alert(id: "test", title: "AW Bridge", body: text, after: 5)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                     WKInterfaceDevice.current().play(.notification)
-                    self.show(card: NotifItem(id: "test", app: "AW Bridge", title: "Thông báo thử",
+                    self.show(card: NotifItem(id: "test", app: "AW Bridge", title: "Test notification",
                                               text: text, isCall: false, time: Date()))
                 }
             }
@@ -504,11 +517,11 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
                     || settings.authorizationStatus == .provisional
                 let permission: String
                 switch settings.authorizationStatus {
-                case .authorized: permission = "có"
-                case .provisional: permission = "tạm"
-                case .denied: permission = "bị từ chối"
-                case .notDetermined: permission = "chưa hỏi"
-                default: permission = "khác"
+                case .authorized: permission = "yes"
+                case .provisional: permission = "provisional"
+                case .denied: permission = "denied"
+                case .notDetermined: permission = "not asked"
+                default: permission = "other"
                 }
                 let banner = AppModel.word(settings.alertSetting)
                 let sound = AppModel.word(settings.soundSetting)
@@ -517,11 +530,11 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     if self.alertsAllowed != allowed { self.alertsAllowed = allowed }
-                    var note = "quyền \(permission), bật lên \(banner), âm \(sound), danh sách \(list). "
-                    note += "Đã gửi \(self.alertsPosted), lỗi \(self.alertsRefused), "
-                    note += "watch hỏi app \(self.alertsAsked), đang lưu \(kept)."
+                    var note = "permission \(permission), banners \(banner), sound \(sound), list \(list). "
+                    note += "Posted \(self.alertsPosted), failed \(self.alertsRefused), "
+                    note += "watch asked the app \(self.alertsAsked), kept \(kept)."
                     if !self.lastAlertError.isEmpty {
-                        note += " Lỗi cuối: \(self.lastAlertError)"
+                        note += " Last error: \(self.lastAlertError)"
                     }
                     if self.alertNote != note { self.alertNote = note }
                 }
@@ -531,9 +544,9 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
 
     private static func word(_ setting: UNNotificationSetting) -> String {
         switch setting {
-        case .enabled: return "bật"
-        case .disabled: return "tắt"
-        default: return "không có"
+        case .enabled: return "on"
+        case .disabled: return "off"
+        default: return "unavailable"
         }
     }
 

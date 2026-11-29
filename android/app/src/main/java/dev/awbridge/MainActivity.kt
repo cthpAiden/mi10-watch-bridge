@@ -57,34 +57,34 @@ class MainActivity : Activity() {
         }
         column.addView(status)
 
-        column.addView(button("1. Cấp quyền Bluetooth và vị trí") { askPermissions() })
-        column.addView(button("2. Cho phép đọc thông báo") {
+        column.addView(button("1. Grant Bluetooth and location") { askPermissions() })
+        column.addView(button("2. Allow notification access") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         })
-        column.addView(button("3. Bật cầu nối") { BridgeService.start(this) })
-        column.addView(button("4. Cho app chạy nền (tắt tối ưu pin)") { askBackground() })
-        column.addView(button("5. MIUI: Tiết kiệm pin > Không hạn chế") { openMiuiBattery() })
-        column.addView(button("Tắt cầu nối") { BridgeService.stop(this) })
-        column.addView(button("Gửi thử chỉ đường lên watch") { sendTest() })
+        column.addView(button("3. Start the bridge") { BridgeService.start(this) })
+        column.addView(button("4. Let the app run in the background (battery optimisation off)") { askBackground() })
+        column.addView(button("5. MIUI: Battery saver > No restrictions") { openMiuiBattery() })
+        column.addView(button("Stop the bridge") { BridgeService.stop(this) })
+        column.addView(button("Send a test turn to the watch") { sendTest() })
 
         // Destination for the route drawn on the watch map. Sharing a place from
         // Google Maps to this app fills it in automatically.
         destinationField = EditText(this).apply {
-            hint = "Điểm đến: tên, địa chỉ, link Google Maps hoặc 10.77, 106.69"
+            hint = "Destination: name, address, Google Maps link or 10.77, 106.69"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
             textSize = 14f
         }
         column.addView(destinationField)
-        column.addView(button("Chỉ đường tới điểm này (hiện trên watch)") {
+        column.addView(button("Route to this place (shown on the watch)") {
             planRoute(destinationField.text.toString())
         })
-        column.addView(button("Hủy chỉ đường") { BridgeService.instance?.cancelRoute() })
+        column.addView(button("Cancel route") { BridgeService.instance?.cancelRoute() })
 
-        column.addView(check("Chuyển tiếp thông báo các app khác", Prefs.forward(this)) {
+        column.addView(check("Forward notifications from other apps", Prefs.forward(this)) {
             Prefs.setForward(this, it)
         })
-        column.addView(check("Mã hóa kết nối (watch sẽ hỏi ghép đôi Bluetooth)", Prefs.encrypt(this)) {
+        column.addView(check("Encrypt the link (the watch asks for Bluetooth pairing)", Prefs.encrypt(this)) {
             Prefs.setEncrypt(this, it)
             if (BridgeService.instance != null) {
                 BridgeService.stop(this)
@@ -126,11 +126,11 @@ class MainActivity : Activity() {
 
     private fun planRoute(input: String) {
         if (input.isBlank()) {
-            Logx.log("Chưa nhập điểm đến")
+            Logx.log("No destination entered")
             return
         }
         if (BridgeService.instance == null) BridgeService.start(this)
-        Logx.log("Đang tìm điểm đến...")
+        Logx.log("Looking up the destination...")
         val near = nearby()
         Thread {
             val found = try {
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
             }
             ui.post {
                 if (found == null) {
-                    Logx.log("Không tìm thấy điểm đến. Thả ghim trong Google Maps rồi chia sẻ ghim đó.")
+                    Logx.log("Destination not found. Drop a pin in Google Maps and share that pin.")
                 } else {
                     startRouteWhenReady(found, 0)
                 }
@@ -174,7 +174,7 @@ class MainActivity : Activity() {
         } else if (attempt < 10) {
             ui.postDelayed({ startRouteWhenReady(found, attempt + 1) }, 500)
         } else {
-            Logx.log("Chưa bật được cầu nối. Bấm nút 3 rồi thử lại.")
+            Logx.log("The bridge is not running yet. Press button 3 and try again.")
         }
     }
 
@@ -186,9 +186,9 @@ class MainActivity : Activity() {
         val uri = Uri.parse("google.navigation:q=${point.lat},${point.lon}&mode=l")
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(NotifListener.MAPS))
-            Logx.log("Đã mở Google Maps dẫn đường tới điểm đến")
+            Logx.log("Opened Google Maps navigation to the destination")
         } catch (_: Throwable) {
-            Logx.log("Không mở được Google Maps. Tự bấm Bắt đầu trong Google Maps.")
+            Logx.log("Could not open Google Maps. Press Start in Google Maps yourself.")
         }
     }
 
@@ -247,7 +247,7 @@ class MainActivity : Activity() {
     @SuppressLint("BatteryLife")
     private fun askBackground() {
         if (Net.unrestricted(this)) {
-            Logx.log("Tối ưu pin đã tắt cho AW Bridge. Bấm tiếp nút 5.")
+            Logx.log("Battery optimisation is already off for AW Bridge. Now press button 5.")
             return
         }
         try {
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Throwable) {
-                Logx.log("Không mở được màn hình tối ưu pin. Vào Cài đặt > Ứng dụng > AW Bridge > Tiết kiệm pin.")
+                Logx.log("Could not open the battery optimisation screen. Go to Settings > Apps > AW Bridge > Battery saver.")
             }
         }
     }
@@ -271,15 +271,15 @@ class MainActivity : Activity() {
             .putExtra("package_label", "AW Bridge")
         try {
             startActivity(miui)
-            Logx.log("Chọn \"Không hạn chế\" rồi quay lại app")
+            Logx.log("Choose \"No restrictions\", then come back to the app")
         } catch (_: Throwable) {
             try {
                 startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
                 )
-                Logx.log("Trong màn hình này: Tiết kiệm pin > Không hạn chế, và bật Tự khởi chạy")
+                Logx.log("On this screen: Battery saver > No restrictions, and turn on Autostart")
             } catch (_: Throwable) {
-                Logx.log("Vào Cài đặt > Ứng dụng > AW Bridge > Tiết kiệm pin > Không hạn chế")
+                Logx.log("Go to Settings > Apps > AW Bridge > Battery saver > No restrictions")
             }
         }
     }
@@ -287,24 +287,24 @@ class MainActivity : Activity() {
     private fun refresh() {
         val service = BridgeService.instance
         val bridge = when {
-            service == null -> "TẮT"
-            service.watchConnected -> "ĐÃ KẾT NỐI WATCH"
-            else -> "đang chờ watch"
+            service == null -> "OFF"
+            service.watchConnected -> "WATCH CONNECTED"
+            else -> "waiting for the watch"
         }
         val access = when {
-            !NotifListener.granted(this) -> "CHƯA (bấm nút 2)"
-            NotifListener.instance != null -> "có, đang chạy"
-            else -> "có nhưng CHƯA CHẠY (nếu không tự hết: nút 2, tắt rồi bật lại AW Bridge)"
+            !NotifListener.granted(this) -> "NO (press button 2)"
+            NotifListener.instance != null -> "yes, running"
+            else -> "granted but NOT RUNNING (if it does not clear by itself: button 2, switch AW Bridge off and on)"
         }
-        val maps = if (service?.mapsGuiding == true) "đang dẫn đường" else "chưa thấy dẫn đường"
+        val maps = if (service?.mapsGuiding == true) "navigating" else "not navigating"
         val located = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        val place = if (located) "có" else "CHƯA"
-        val route = service?.routeSummary ?: "chưa đặt"
-        val background = if (Net.unrestricted(this)) "không giới hạn" else "BỊ GIỚI HẠN (bấm nút 4)"
-        val network = Net.problem(this)?.let { "LỖI: $it" } ?: "có"
-        status.text = "Cầu nối: $bridge\nQuyền đọc thông báo: $access\nQuyền vị trí: $place\n" +
-            "Chạy nền: $background\nMạng: $network\nGoogle Maps: $maps\nĐiểm đến trong AW Bridge: $route"
+        val place = if (located) "yes" else "NO"
+        val route = service?.routeSummary ?: "not set"
+        val background = if (Net.unrestricted(this)) "unrestricted" else "RESTRICTED (press button 4)"
+        val network = Net.problem(this)?.let { "PROBLEM: $it" } ?: "ok"
+        status.text = "Bridge: $bridge\nNotification access: $access\nLocation permission: $place\n" +
+            "Background: $background\nNetwork: $network\nGoogle Maps: $maps\nDestination in AW Bridge: $route"
         val text = Logx.text()
         if (text != lastLog) {
             lastLog = text
@@ -316,17 +316,17 @@ class MainActivity : Activity() {
     private fun sendTest() {
         val service = BridgeService.instance
         if (service == null) {
-            Logx.log("Chưa bật cầu nối")
+            Logx.log("The bridge is not running")
             return
         }
         if (!service.watchConnected) {
-            Logx.log("Watch chưa kết nối, chưa gửi thử được")
+            Logx.log("Watch not connected, cannot send a test yet")
             return
         }
         val steps = listOf(
-            Triple("200 m", "Rẽ phải vào Lê Lợi", 90f),
-            Triple("1,2 km", "Đi thẳng trên Nguyễn Huệ", 0f),
-            Triple("50 m", "Rẽ trái vào Pasteur", -90f)
+            Triple("200 m", "Turn right onto Le Loi", 90f),
+            Triple("1.2 km", "Continue on Nguyen Hue", 0f),
+            Triple("50 m", "Turn left onto Pasteur", -90f)
         )
         val (distance, instruction, angle) = steps[testStep % steps.size]
         testStep++
@@ -334,11 +334,11 @@ class MainActivity : Activity() {
             .put("a", true)
             .put("d", distance)
             .put("i", instruction)
-            .put("e", "12 phút · 3,4 km")
+            .put("e", "12 min · 3.4 km")
             .toString()
             .toByteArray(Charsets.UTF_8)
         service.updateNav(json, NavParser.iconBits(arrowBitmap(angle)))
-        Logx.log("Gửi thử: $distance, $instruction")
+        Logx.log("Test sent: $distance, $instruction")
     }
 
     private fun arrowBitmap(angle: Float): Bitmap {

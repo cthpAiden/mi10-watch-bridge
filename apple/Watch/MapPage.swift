@@ -201,22 +201,22 @@ struct MapPage: View {
             Image(systemName: ble.connected ? "location.circle" : "antenna.radiowaves.left.and.right")
                 .font(.title2)
                 .foregroundColor(ble.connected ? .blue : .orange)
-            Text(ble.connected ? "Đang chờ vị trí từ điện thoại" : ble.status)
+            Text(ble.connected ? "Waiting for the phone's position" : ble.status)
                 .font(.footnote)
                 .multilineTextAlignment(.center)
             if gps.denied {
-                Text("GPS của watch bị chặn: Cài đặt > Quyền riêng tư > Vị trí > AW Bridge")
+                Text("Watch GPS is blocked: Settings > Privacy > Location Services > AW Bridge")
                     .font(.caption2)
                     .foregroundColor(.orange)
                     .multilineTextAlignment(.center)
             } else if gps.running {
-                Text("Đang tìm GPS của watch (ra chỗ thoáng)…")
+                Text("Looking for watch GPS (go outdoors)…")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
             }
             if ble.connected {
-                Text("Bật GPS và cấp quyền vị trí cho AW Bridge trên điện thoại")
+                Text("Turn on GPS and grant AW Bridge location access on the phone")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -231,18 +231,18 @@ struct MapPage: View {
         if !ble.connected {
             // Without the phone the watch carries on with its own GPS and the saved map.
             if !map.usingWatchGPS {
-                return gps.denied ? "Mất kết nối điện thoại. GPS của watch đang bị chặn trong Cài đặt."
-                                  : "Mất kết nối điện thoại, đang bật GPS của watch"
+                return gps.denied ? "Phone link lost. Watch GPS is blocked in Settings."
+                                  : "Phone link lost, starting watch GPS"
             }
-            if !map.hasMap() { return "Chỗ này chưa có bản đồ offline" }
-            if map.stale { return "Đang chờ GPS của watch" }
+            if !map.hasMap() { return "No offline map for this place" }
+            if map.stale { return "Waiting for watch GPS" }
             return nil
         }
-        if map.tileProblem { return "Điện thoại chưa tải được bản đồ. Mở AW Bridge trên điện thoại để xem lý do." }
-        if !map.hasMap() { return "Đang tải bản đồ…" }
-        if map.stale { return "Vị trí chưa cập nhật" }
+        if map.tileProblem { return "The phone cannot download the map. Open AW Bridge on the phone to see why." }
+        if !map.hasMap() { return "Loading the map…" }
+        if map.stale { return "Position not updated" }
         if model.nav != nil && map.route.isEmpty {
-            return "Chưa có đường xanh: trong Google Maps bấm Chia sẻ > AW Bridge"
+            return "No blue line yet: in Google Maps tap Share > AW Bridge"
         }
         return nil
     }
@@ -366,9 +366,9 @@ struct MapPage: View {
             return nav.eta
         }
         var parts: [String] = []
-        if map.goingBack { parts.append("Đường về") }
+        if map.goingBack { parts.append("Way back") }
         if map.goingBack || !ble.connected, let left = map.remainingMetres() {
-            parts.append("còn " + MapPage.distance(left))
+            parts.append(MapPage.distance(left) + " left")
         }
         if map.usingWatchGPS { parts.append("GPS watch") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -376,7 +376,7 @@ struct MapPage: View {
 
     static func distance(_ metres: Double) -> String {
         if metres >= 10_000 { return "\(Int((metres / 1000).rounded())) km" }
-        if metres >= 1000 { return String(format: "%.1f km", metres / 1000).replacingOccurrences(of: ".", with: ",") }
+        if metres >= 1000 { return String(format: "%.1f km", metres / 1000) }
         return "\(Int((metres / 10).rounded()) * 10) m"
     }
 
@@ -475,7 +475,7 @@ struct MapPage: View {
         }
 
         // The road travelled on this trip, once the phone is gone: the way
-        // back is in plain sight even before "Đường về" is switched on.
+        // back is in plain sight even before "Way back" is switched on.
         if (!ble.connected || map.usingWatchGPS) && !map.goingBack && map.trail.count > 1 {
             var path = Path()
             for (index, point) in map.trail.enumerated() {

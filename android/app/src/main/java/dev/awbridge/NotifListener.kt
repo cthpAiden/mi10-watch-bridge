@@ -65,9 +65,9 @@ class NotifListener : NotificationListenerService() {
                     )
                 }
                 NotificationListenerService.requestRebind(component)
-                Logx.log("Quyền đọc thông báo đã cấp nhưng chưa chạy: đang nối lại (lần $rebindTries)")
+                Logx.log("Notification access is granted but not running: binding again (try $rebindTries)")
             } catch (t: Throwable) {
-                Logx.log("Không nối lại được quyền đọc thông báo: ${t.message}")
+                Logx.log("Could not bind notification access again: ${t.message}")
             }
         }
     }
@@ -82,14 +82,14 @@ class NotifListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        Logx.log("Đã có quyền đọc thông báo")
+        Logx.log("Notification access is running")
         syncAll()
     }
 
     override fun onListenerDisconnected() {
         instance = null
         mapsGone()
-        Logx.log("Mất quyền đọc thông báo, đang xin nối lại")
+        Logx.log("Notification access lost, asking to bind again")
         try {
             NotificationListenerService.requestRebind(ComponentName(this, NotifListener::class.java))
         } catch (_: Throwable) {
@@ -115,7 +115,7 @@ class NotifListener : NotificationListenerService() {
         try {
             handle(sbn, sync = false)
         } catch (t: Throwable) {
-            Logx.log("Lỗi đọc thông báo: $t")
+            Logx.log("Error reading a notification: $t")
         }
     }
 
@@ -164,7 +164,7 @@ class NotifListener : NotificationListenerService() {
             // Notification text is private. It only goes out over an encrypted, paired link.
             if (!warnedNoEncryption) {
                 warnedNoEncryption = true
-                Logx.log("Chưa chuyển tiếp thông báo: cần bật \"Mã hóa kết nối\"")
+                Logx.log("Notifications are not forwarded: \"Encrypt the link\" must be on")
             }
             return false
         }
@@ -185,11 +185,11 @@ class NotifListener : NotificationListenerService() {
                 val key = info.instruction
                 if (key != lastNavLog) {
                     lastNavLog = key
-                    Logx.log("Maps: ${info.key()}" + if (info.icon == null) " (không có icon)" else "")
+                    Logx.log("Maps: ${info.key()}" + if (info.icon == null) " (no icon)" else "")
                 }
             } else if (!warnedUnreadable) {
                 warnedUnreadable = true
-                Logx.log("Maps: có thông báo dẫn đường nhưng không đọc được nội dung")
+                Logx.log("Maps: there is a navigation notification but its text cannot be read")
             }
             return
         }

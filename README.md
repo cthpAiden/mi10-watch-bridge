@@ -38,19 +38,19 @@ watch on watchOS 9+ should behave the same.
 - **Without the phone** (phone out of battery, switched off or out of
   range): the watch switches to its own GPS by itself and keeps showing the
   map, the route and where you are. Map tiles are only there for places
-  saved beforehand. On the status page, under "Khi điện thoại hết pin":
-  - "Tải bản đồ quanh đây (5 km)" or "Tải bản đồ dọc tuyến đường" saves map
+  saved beforehand. On the status page, under "Without the phone":
+  - "Download map around here (5 km)" or "Download map along the route" saves map
     tiles (crown zoom 13 to 16, closer zooms are magnified) in storage watchOS
     does not clear. A 5 km area is roughly 1,500 tiles and 20 to 40 MB, and
     takes a while over Bluetooth: keep the app open next to the phone.
   - The watch records the road travelled on this trip (orange line once the
-    phone is gone). "Đường về chỗ xuất phát" turns it into a route back to
+    phone is gone). "Way back to the start" turns it into a route back to
     where the trip began, with the distance left at the top.
   - The last route is kept on the watch, so it survives the phone dying and
     the app restarting. Without the phone there are no new routes and no turn
     instructions, only the line, the distance left and your position.
 - **Find my phone** from the watch.
-- **Dark map** by default (status page: "Bản đồ tối"): on the watch's OLED
+- **Dark map** by default (status page: "Dark map"): on the watch's OLED
   screen black pixels use no power, and OpenStreetMap is mostly white. The
   link itself is never cut to save power: the phone keeps advertising and
   sending, and the watch keeps searching until it finds the phone.
@@ -98,7 +98,7 @@ Download both files from the [latest release](../../releases/latest).
    on MIUI / HyperOS, set its battery saver to **No restrictions** and turn on
    **Autostart**. Without this the system cuts the app's network once the phone
    is in a pocket, and the watch gets no map tiles and no new routes. The
-   status lines at the top of the app ("Chạy nền", "Mạng") show whether it worked.
+   status lines at the top of the app ("Background", "Network") show whether it worked.
 
 Some internet providers refuse to resolve `openstreetmap.org` (seen on Viettel
 in Vietnam). The app notices the failed lookup, asks a public resolver over
@@ -133,11 +133,31 @@ automatically before it expires.
 
 1. Start the bridge on the phone, open AW Bridge on the watch. The first time
    both ask to pair over Bluetooth: accept on both. The watch shows
-   "Đã kết nối" on the last page.
-2. Press "Gửi thử chỉ đường lên watch" on the phone to check the link.
+   "Connected" on the last page.
+2. Press "Send a test turn to the watch" on the phone to check the link.
 3. The first page is the live map. For a route, open a place in Google Maps,
    tap Share and pick AW Bridge. A dropped pin always works; a named place is
    looked up by name and can miss.
+
+## When the link drops
+
+Both apps say why. On the phone, the log has a line like
+`Watch disconnected after 240s (closed by the watch, code 19; link timeout was 5000 ms)`.
+On the watch, the last page lists the latest drops with the time, the system's
+reason and how long the link had been up.
+
+- **Code 8** on the phone, "timed out" on the watch: packets stopped arriving.
+  The watch picks the link timing, and Apple devices start with a timeout of
+  under a second, so the phone asks for 5 seconds right after connecting; the
+  log line
+  `Link timing: ... survives 5000 ms of silence` shows the watch agreed. If
+  that line never appears, the watch refused and short gaps still drop it.
+- **Code 19**, or "Closed by watchOS while the app was asleep" on the watch:
+  the watch ended it. watchOS does that when the app is suspended, which
+  means no background session was running ("Keep running in background" on
+  the last page, and the note under it).
+- **Code 22**: the phone ended it. Usually the phone's system stopped the app;
+  see buttons 4 and 5.
 
 ## Limits
 
@@ -147,7 +167,7 @@ automatically before it expires.
   another.
 - Forwarded notifications only arrive while the watch app is running like that.
   This is not a replacement for system notification mirroring.
-- The link is encrypted and needs Bluetooth pairing ("Mã hóa kết nối", on by
+- The link is encrypted and needs Bluetooth pairing ("Encrypt the link", on by
   default). Notifications are only forwarded over an encrypted link.
 - The route comes from an open routing engine without live traffic, so it can
   differ from the route Google Maps would choose.

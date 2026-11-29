@@ -47,7 +47,7 @@ struct RootView: View {
     }
 }
 
-/// A notification from the phone, full screen. Tap "Đóng" to go back to the
+/// A notification from the phone, full screen. Tap "Close" to go back to the
 /// page underneath; it also closes by itself after a while.
 struct NotifCard: View {
     let item: NotifItem
@@ -74,13 +74,13 @@ struct NotifCard: View {
                         .font(.body)
                         .lineLimit(14)
                 }
-                Button("Đóng") {
+                Button("Close") {
                     model.closeCard()
                 }
                 .padding(.top, 4)
                 // The test card is not a notification of the phone: nothing to remove there.
                 if item.id != "test" {
-                    Button("Xóa cả trên điện thoại") {
+                    Button("Remove on the phone too") {
                         model.dismiss(item)
                     }
                 }
@@ -203,11 +203,11 @@ struct NavView: View {
             Image(systemName: ble.connected ? "location.fill" : "antenna.radiowaves.left.and.right")
                 .font(.title2)
                 .foregroundColor(ble.connected ? .green : .orange)
-            Text(ble.connected ? "Chưa có chỉ đường" : ble.status)
+            Text(ble.connected ? "No directions yet" : ble.status)
                 .font(.footnote)
                 .multilineTextAlignment(.center)
             if ble.connected {
-                Text("Bấm Start trong Google Maps, hoặc chia sẻ điểm đến sang AW Bridge để xem trước 3 chỗ quẹo")
+                Text("Press Start in Google Maps, or share a place to AW Bridge to see the next 3 turns")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -229,7 +229,7 @@ struct NotifView: View {
 
     var body: some View {
         if model.notifs.isEmpty {
-            Text("Chưa có thông báo")
+            Text("No notifications")
                 .font(.footnote)
                 .foregroundColor(.secondary)
         } else {
@@ -267,7 +267,7 @@ struct NotifView: View {
                         model.dismiss(item)
                     }
                 }
-                Button("Xóa hết (cả trên điện thoại)") {
+                Button("Clear all (on the phone too)") {
                     model.dismissAll()
                 }
             }
@@ -286,28 +286,28 @@ struct OfflineSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Khi điện thoại hết pin")
+            Text("Without the phone")
                 .font(.headline)
-            Text("Bản đồ offline: \(map.keptCount) ô, \(megabytes(map.keptBytes))")
+            Text("Offline map: \(map.keptCount) tiles, \(megabytes(map.keptBytes))")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             if map.downloadTotal > 0 {
                 ProgressView(value: Double(map.downloadDone), total: Double(max(map.downloadTotal, 1)))
                 Text(ble.connected
-                     ? "Đang tải \(map.downloadDone)/\(map.downloadTotal). Để app mở, watch gần điện thoại."
-                     : "Tạm dừng \(map.downloadDone)/\(map.downloadTotal): chờ kết nối điện thoại")
+                     ? "Downloading \(map.downloadDone)/\(map.downloadTotal). Keep the app open and the watch near the phone."
+                     : "Paused at \(map.downloadDone)/\(map.downloadTotal): waiting for the phone")
                     .font(.caption2)
                     .foregroundColor(.secondary)
-                Button("Dừng tải") {
+                Button("Stop download") {
                     map.stopDownload()
                 }
             } else {
-                Button("Tải bản đồ quanh đây (5 km)") {
+                Button("Download map around here (5 km)") {
                     map.downloadAround()
                 }
                 .disabled(!ble.connected || map.fix == nil)
                 if map.route.count > 1 {
-                    Button("Tải bản đồ dọc tuyến đường") {
+                    Button("Download map along the route") {
                         map.downloadAlongRoute()
                     }
                     .disabled(!ble.connected)
@@ -319,7 +319,7 @@ struct OfflineSection: View {
                     .foregroundColor(.secondary)
             }
             if map.keptCount > 0 && map.downloadTotal == 0 {
-                Button("Xóa bản đồ offline") {
+                Button("Delete offline map") {
                     confirmClear = true
                 }
                 .foregroundColor(.red)
@@ -328,40 +328,40 @@ struct OfflineSection: View {
             Text(gpsLine)
                 .font(.caption2)
                 .foregroundColor(gps.denied ? .orange : .secondary)
-            Text("Đã đi: \(MapPage.distance(map.trailMetres))")
+            Text("Travelled: \(MapPage.distance(map.trailMetres))")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             if map.goingBack {
-                Button("Tắt đường về") {
+                Button("Stop way back") {
                     model.stopGoingBack()
                 }
             } else if map.trail.count > 1 {
-                Button("Đường về chỗ xuất phát") {
+                Button("Way back to the start") {
                     model.startGoingBack()
                 }
             }
             if map.trail.count > 1 && !map.goingBack {
-                Button("Xóa vết đã đi") {
+                Button("Clear travelled trail") {
                     map.clearTrail()
                 }
             }
         }
-        .confirmationDialog("Xóa hết bản đồ offline?", isPresented: $confirmClear) {
-            Button("Xóa", role: .destructive) {
+        .confirmationDialog("Delete the whole offline map?", isPresented: $confirmClear) {
+            Button("Delete", role: .destructive) {
                 map.clearOffline()
             }
         }
     }
 
     private var gpsLine: String {
-        if gps.denied { return "GPS của watch bị chặn: Cài đặt > Quyền riêng tư > Vị trí > AW Bridge" }
-        if map.usingWatchGPS { return "Đang dùng GPS của watch" }
-        if gps.running { return "Đang bật GPS của watch" }
-        return "GPS: lấy từ điện thoại (watch tự bật GPS khi mất kết nối)"
+        if gps.denied { return "Watch GPS is blocked: Settings > Privacy > Location Services > AW Bridge" }
+        if map.usingWatchGPS { return "Using watch GPS" }
+        if gps.running { return "Starting watch GPS" }
+        return "GPS: from the phone (the watch uses its own when the link is lost)"
     }
 
     private func megabytes(_ bytes: Int) -> String {
-        String(format: "%.1f MB", Double(bytes) / 1_000_000).replacingOccurrences(of: ".", with: ",")
+        String(format: "%.1f MB", Double(bytes) / 1_000_000)
     }
 }
 
@@ -384,12 +384,12 @@ struct StatusView: View {
                 }
                 // Which build is installed: a watch app with an unchanged build
                 // number is not replaced, so this shows whether an update landed.
-                Text("Bản build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
+                Text("Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
                     .font(.caption2)
                     .foregroundColor(.secondary)
-                Toggle("Bản đồ tối (đỡ pin)", isOn: $map.darkMap)
+                Toggle("Dark map (saves battery)", isOn: $map.darkMap)
                 OfflineSection()
-                Toggle("Giữ chạy nền", isOn: Binding(
+                Toggle("Keep running in background", isOn: Binding(
                     get: { session.running },
                     set: { wanted in
                         model.setKeepAlive(wanted)
@@ -401,39 +401,50 @@ struct StatusView: View {
                         .foregroundColor(.secondary)
                 }
                 if model.alertsAllowed {
-                    Text("Thông báo: được phép hiện trên mặt đồng hồ")
+                    Text("Notifications: allowed on the watch face")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 } else {
-                    Text("Thông báo đang BỊ TẮT cho AW Bridge. Bật trong app Watch trên iPhone: Thông báo > AW Bridge.")
+                    Text("Notifications are OFF for AW Bridge. Turn them on in the Watch app on the iPhone: Notifications > AW Bridge.")
                         .font(.caption2)
                         .foregroundColor(.orange)
                 }
-                Button("Thử thông báo (sau 5 giây)") {
+                Button("Test notification (in 5 seconds)") {
                     model.testAlert()
                 }
                 // What watchOS did with the alerts, to tell where one got lost.
                 if !model.alertNote.isEmpty {
-                    Text("Chẩn đoán: \(model.alertNote)")
+                    Text("Diagnostics: \(model.alertNote)")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
                 if ble.drops > 0 {
-                    Text("Rớt \(ble.drops) lần. Lần cuối: \(ble.lastDrop)")
+                    // Why the link went, newest first: this is what tells a
+                    // radio timeout from the phone or watchOS closing it.
+                    Text("Link dropped \(ble.drops) times")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    ForEach(Array(ble.dropLog.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                } else if !ble.lastDrop.isEmpty {
+                    Text(ble.lastDrop)
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
                 if model.nav != nil {
-                    Button("Hủy chỉ đường") {
+                    Button("Cancel route") {
                         model.stopRoute()
                     }
                     .disabled(!ble.connected)
                 }
-                Button("Tìm điện thoại") {
+                Button("Find my phone") {
                     model.ringPhone()
                 }
                 .disabled(!ble.connected)
-                Button("Tắt chuông") {
+                Button("Stop ringing") {
                     model.stopRinging()
                 }
                 .disabled(!ble.connected)

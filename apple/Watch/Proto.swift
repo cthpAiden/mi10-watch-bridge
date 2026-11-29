@@ -18,6 +18,10 @@ enum Proto {
     static let tile: UInt8 = 0x06
     static let notifClear: UInt8 = 0x07
     static let route: UInt8 = 0x08
+    /// "This phone answers pings", sent after subscribing and after each ping.
+    /// One payload byte of 1 means the phone lost track of what the watch
+    /// asked for and wants it said again.
+    static let alive: UInt8 = 0x09
 
     // Watch to phone.
     static let hello: UInt8 = 0x10
@@ -25,6 +29,7 @@ enum Proto {
     static let tileReq: UInt8 = 0x13
     static let map: UInt8 = 0x14
     static let notifDismiss: UInt8 = 0x15
+    static let ping: UInt8 = 0x16
 
     static func frame(_ type: UInt8, _ payload: Data) -> Data {
         var out = Data([magic, type, UInt8((payload.count >> 8) & 0xFF), UInt8(payload.count & 0xFF)])

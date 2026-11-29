@@ -34,7 +34,7 @@ object Destination {
         val text = input.trim()
         if (text.isEmpty()) return null
 
-        plain.find(text)?.let { m -> point(m.groupValues[1], m.groupValues[2])?.let { return Result(it, "Điểm đã chọn") } }
+        plain.find(text)?.let { m -> point(m.groupValues[1], m.groupValues[2])?.let { return Result(it, "Chosen point") } }
 
         if (text.startsWith("geo:", ignoreCase = true) || text.startsWith("google.navigation:", ignoreCase = true)) {
             return fromGeo(text, near)
@@ -42,7 +42,7 @@ object Destination {
 
         val url = link.find(text)?.value
         val words = text.replace(link, " ").lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val label = words.firstOrNull() ?: "Điểm đến"
+        val label = words.firstOrNull() ?: "Destination"
         if (url != null) {
             val expanded = expand(url)
             for (candidate in expanded) {
@@ -73,14 +73,14 @@ object Destination {
             // "lat,lon(label)" or free text.
             val coords = Regex("""^\s*$NUMBER\s*,\s*$NUMBER""").find(query)
             if (coords != null) {
-                val name = query.substringAfter('(', "").substringBeforeLast(')', "").ifEmpty { "Điểm đến" }
+                val name = query.substringAfter('(', "").substringBeforeLast(')', "").ifEmpty { "Destination" }
                 point(coords.groupValues[1], coords.groupValues[2])?.let { return Result(it, name) }
             }
         }
         val parts = head.split(',')
         if (parts.size >= 2) {
             val p = point(parts[0], parts[1])
-            if (p != null && !(p.lat == 0.0 && p.lon == 0.0)) return Result(p, query ?: "Điểm đến")
+            if (p != null && !(p.lat == 0.0 && p.lon == 0.0)) return Result(p, query ?: "Destination")
         }
         if (query != null) return geocode(query, near)?.let { Result(it, query) }
         return null

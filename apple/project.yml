@@ -55,9 +55,9 @@ targets:
         # also with the wrist down.
         UIBackgroundModes:
           - location
-        NSBluetoothAlwaysUsageDescription: Kết nối với điện thoại Android để nhận chỉ đường và thông báo.
-        NSLocationWhenInUseUsageDescription: Dùng GPS của watch cho bản đồ khi điện thoại mất kết nối hoặc hết pin.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Dùng GPS của watch cho bản đồ khi điện thoại mất kết nối hoặc hết pin, cả khi hạ tay.
+        NSBluetoothAlwaysUsageDescription: Connects to the Android phone to receive directions and notifications.
+        NSLocationWhenInUseUsageDescription: Uses the watch GPS for the map when the phone is disconnected or out of battery.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Uses the watch GPS for the map when the phone is disconnected or out of battery, also with the wrist down.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.awbridge.host.watchkitapp

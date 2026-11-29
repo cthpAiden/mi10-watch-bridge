@@ -31,6 +31,7 @@ object Protocol {
     const val T_TILE = 0x06         // z, x (4 bytes BE), y (4 bytes BE), status (0 = ok, 1 = unavailable, 2 = stand-in, ask again), then the image (PNG, or JPEG when the PNG is too large)
     const val T_NOTIF_CLEAR = 0x07  // empty: forget the list, a full resend follows
     const val T_ROUTE = 0x08        // JSON {p: polyline6 of the route or "", la, lo: destination}
+    const val T_ALIVE = 0x09        // "this phone answers pings": sent after subscribing and after each ping; one byte of 1 = say again what you want
 
     // Watch to phone.
     const val T_HELLO = 0x10        // JSON {v, os}
@@ -38,6 +39,7 @@ object Protocol {
     const val T_TILE_REQ = 0x13     // JSON {z, x, y, hd}: the watch wants this map tile; hd = 1 for a double resolution cut
     const val T_MAP = 0x14          // JSON {on}: start or stop sending the phone's position
     const val T_NOTIF_DISMISS = 0x15 // JSON {id}: dismissed on the watch, dismiss on the phone too
+    const val T_PING = 0x16         // empty: is the phone app still there? Answered with T_ALIVE
 
     fun frame(type: Int, payload: ByteArray): ByteArray {
         val out = ByteArray(4 + payload.size)
@@ -106,7 +108,7 @@ object Prefs {
         if (age < 0 || age > ROUTE_MAX_AGE_MS) return null
         val lat = prefs.getString("routeLat", null)?.toDoubleOrNull() ?: return null
         val lon = prefs.getString("routeLon", null)?.toDoubleOrNull() ?: return null
-        return Triple(lat, lon, prefs.getString("routeLabel", null) ?: "điểm đến")
+        return Triple(lat, lon, prefs.getString("routeLabel", null) ?: "destination")
     }
 }
 

@@ -10,8 +10,8 @@ struct HostApp: App {
                 Text("AW Bridge")
                     .font(.largeTitle)
                     .bold()
-                Text("App này chỉ là vỏ để cài app đồng hồ.")
-                Text("Mở app Watch trên iPhone, kéo xuống mục Available Apps và bấm Install cho AW Bridge.")
+                Text("This app is only a shell for installing the watch app.")
+                Text("Open the Watch app on the iPhone, scroll down to Available Apps and tap Install next to AW Bridge.")
                     .foregroundColor(.secondary)
             }
             .multilineTextAlignment(.center)
